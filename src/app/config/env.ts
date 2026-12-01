@@ -28,4 +28,9 @@ export const envVar = {
     process.env['Service URI'] ||
     process.env.REDIS_URL ||
     '',
+  GMAIL_USER: process.env.GMAIL_USER || '',
+  GMAIL_APP_PASSWORD: process.env.GMAIL_APP_PASSWORD || '',
+  EMAIL_FROM: process.env.EMAIL_FROM || '',
+  SMTP_HOST: process.env.SMTP_HOST || 'smtp.gmail.com',
+  SMTP_PORT: Number(process.env.SMTP_PORT) || 465,
 };

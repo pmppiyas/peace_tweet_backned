@@ -68,9 +68,9 @@ export const REDEEM_CATALOG: RedeemCatalogItem[] = [
     titleBn: 'এমেরাল্ড প্রোফাইল ফ্রেম',
     titleEn: 'Emerald Avatar Frame',
     descriptionBn:
-      'আপনার প্রোফাইল ছবির চারপাশে দৃষ্টিনন্দন এমেরাল্ড রিং ও অ্যানিমেটেড বর্ডার সক্রিয় করুন। এটি রিডিম করতে জিমেইল ভেরিফাই করা বাধ্যতামূলক।',
+      'আপনি অনলাইনে থাকা অবস্থায় আপনার প্রোফাইল ছবির চারপাশে দৃষ্টিনন্দন এমেরাল্ড রিং বর্ডার সক্রিয় থাকবে (অফলাইনে গেলে দেখা যাবে না)। এটি রিডিম করতে জিমেইল ভেরিফাই করা বাধ্যতামূলক।',
     descriptionEn:
-      'Equip an exclusive emerald animated ring decoration around your profile avatar across feed and comments. Verified Gmail is mandatory.',
+      'Displays an exclusive emerald ring decoration around your profile avatar across feed and profile only while you are online (hidden when offline). Verified Gmail is mandatory.',
     badgeTagBn: 'অ্যাভাটার ডেকোরেশন',
     badgeTagEn: 'Avatar Decoration',
     accentColor: '#10b981',
@@ -91,9 +91,9 @@ export const REDEEM_CATALOG: RedeemCatalogItem[] = [
     titleBn: 'নূর প্রোফাইল থিম',
     titleEn: 'Noor Profile Theme',
     descriptionBn:
-      'আপনার প্রোফাইল কার্ডে প্রিমিয়াম গোল্ড-এমেরাল্ড গ্লো ও কাস্টম ব্যাকগ্রাউন্ড ইফেক্ট যুক্ত করুন।',
+      'আপনার প্রোফাইল কার্ডে অ্যানিমেটেড নূর গ্লো (গোল্ড, ভায়োলেট ও এমেরাল্ড আভা) ও কাস্টম ব্যাকগ্রাউন্ড ইফেক্ট যুক্ত করুন।',
     descriptionEn:
-      'Customize your profile header card with a serene gold-emerald accent effect.',
+      'Customize your profile header card with a serene animated Noor glow (gold-emerald-violet shimmer effect).',
     badgeTagBn: 'প্রোফাইল ইফেক্ট',
     badgeTagEn: 'Profile Effect',
     accentColor: '#7c3aed',

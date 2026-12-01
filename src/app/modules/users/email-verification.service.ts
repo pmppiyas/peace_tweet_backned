@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import * as tls from 'tls';
+import nodemailer, { Transporter } from 'nodemailer';
 import httpStatus from 'http-status-codes';
 import { prisma } from '../../config/prisma';
 import { cacheService } from '../../config/cache';
@@ -12,9 +12,12 @@ import { usersServices } from './users.services';
 const OTP_TTL_SECONDS = 600; // 10 minutes
 const RESEND_COOLDOWN_SECONDS = 45;
 const MAX_OTP_ATTEMPTS = 5;
+const HOURLY_WINDOW_SECONDS = 3600;
+const MAX_HOURLY_OTP_SENDS = 5;
 
 const otpCacheKey = (userId: string) => `email-verify:otp:${userId}`;
 const cooldownCacheKey = (userId: string) => `email-verify:cooldown:${userId}`;
+const hourlyRateCacheKey = (userId: string) => `email-verify:hourly:${userId}`;
 
 const hashOtpCode = (userId: string, email: string, code: string) =>
   crypto
@@ -29,113 +32,57 @@ const safeCompareHex = (a: string, b: string) => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 interface CachedOtpRecord {
   codeHash: string;
   email: string;
   attempts: number;
+  expiresAt: number;
 }
 
-/** Lightweight implicit-TLS (port 465) SMTP helper for Gmail App Password or SMTP hosts. */
-const sendViaSmtpTls = (params: {
+interface HourlyOtpWindow {
+  count: number;
+  expiresAt: number;
+}
+
+let cachedTransporter: Transporter | null = null;
+let cachedTransporterKey = '';
+
+const getSmtpTransporter = (params: {
   host: string;
   port: number;
   user: string;
   pass: string;
-  from: string;
-  to: string;
-  subject: string;
-  html: string;
-  text: string;
-}): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const socket = tls.connect(
-      { host: params.host, port: params.port, servername: params.host },
-      () => {
-        // Connected; wait for 220 banner in data handler
-      },
-    );
+}): Transporter => {
+  const key = `${params.host}:${params.port}:${params.user}:${params.pass}`;
+  if (cachedTransporter && cachedTransporterKey === key) {
+    return cachedTransporter;
+  }
 
-    socket.setEncoding('utf8');
-    socket.setTimeout(12000, () => {
-      socket.destroy(new Error('SMTP connection timed out'));
-    });
-
-    let buffer = '';
-    let step = 0;
-
-    const sendLine = (line: string) => {
-      socket.write(`${line}\r\n`);
-    };
-
-    const rawMessage = [
-      `From: PeaceTweet <${params.from}>`,
-      `To: <${params.to}>`,
-      `Subject: ${params.subject}`,
-      'MIME-Version: 1.0',
-      'Content-Type: text/plain; charset="utf-8"',
-      '',
-      params.text,
-      '.',
-    ].join('\r\n');
-
-    const fail = (err: Error) => {
-      try {
-        socket.destroy();
-      } catch {}
-      reject(err);
-    };
-
-    socket.on('error', fail);
-    socket.on('data', (chunk: string) => {
-      buffer += chunk;
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        if (!line) continue;
-        // Multi-line SMTP response ends when char 3 is a space (e.g. "250 ")
-        if (line.length >= 4 && line[3] === '-') continue;
-
-        const code = parseInt(line.slice(0, 3), 10);
-        if (Number.isNaN(code)) continue;
-
-        if (step === 0 && code === 220) {
-          step = 1;
-          sendLine(`EHLO ${params.host}`);
-        } else if (step === 1 && code === 250) {
-          step = 2;
-          sendLine('AUTH LOGIN');
-        } else if (step === 2 && code === 334) {
-          step = 3;
-          sendLine(Buffer.from(params.user, 'utf8').toString('base64'));
-        } else if (step === 3 && code === 334) {
-          step = 4;
-          sendLine(Buffer.from(params.pass, 'utf8').toString('base64'));
-        } else if (step === 4 && code === 235) {
-          step = 5;
-          sendLine(`MAIL FROM:<${params.from}>`);
-        } else if (step === 5 && code === 250) {
-          step = 6;
-          sendLine(`RCPT TO:<${params.to}>`);
-        } else if (step === 6 && (code === 250 || code === 251)) {
-          step = 7;
-          sendLine('DATA');
-        } else if (step === 7 && code === 354) {
-          step = 8;
-          sendLine(rawMessage);
-        } else if (step === 8 && code === 250) {
-          step = 9;
-          sendLine('QUIT');
-          socket.end();
-          resolve();
-          return;
-        } else if (code >= 400) {
-          fail(new Error(`SMTP error (${code}): ${line}`));
-          return;
-        }
-      }
-    });
+  cachedTransporter = nodemailer.createTransport({
+    host: params.host,
+    port: params.port,
+    secure: params.port === 465,
+    pool: true,
+    maxConnections: 3,
+    auth: {
+      user: params.user,
+      pass: params.pass,
+    },
+    connectionTimeout: 12000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
+  cachedTransporterKey = key;
+  return cachedTransporter;
+};
 
 const dispatchVerificationEmail = async (params: {
   to: string;
@@ -143,14 +90,17 @@ const dispatchVerificationEmail = async (params: {
   code: string;
 }): Promise<'resend' | 'smtp' | 'dev'> => {
   const { to, name, code } = params;
+  const safeName = escapeHtml(name || 'Member');
   const subject = 'PeaceTweet — Verify your email (+30 Points)';
-  const text = `Assalamu Alaikum ${name || 'Member'},\n\nYour PeaceTweet email verification code is: ${code}\n\nThis code expires in 10 minutes. Completing verification awards +30 points and unlocks eligibility for the green verified icon.\n\nIf you did not request this, you can safely ignore this message.`;
-  const html = `<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:20px;border:1px solid #e4e6eb;border-radius:12px;">
-    <h2 style="color:#059669;margin-top:0;">PeaceTweet Email Verification</h2>
-    <p>Assalamu Alaikum <strong>${name || 'Member'}</strong>,</p>
-    <p>Use the verification code below to verify your email address, earn <strong>+30 points</strong>, and qualify for the <strong>Green Verified Icon</strong>:</p>
-    <div style="font-size:28px;font-weight:800;letter-spacing:6px;text-align:center;padding:14px 20px;background:#ecfdf5;color:#047857;border-radius:10px;margin:18px 0;">${code}</div>
-    <p style="font-size:13px;color:#65676b;">This code expires in 10 minutes.</p>
+  const text = `Assalamu Alaikum ${name || 'Member'},\n\nYour PeaceTweet email verification code is: ${code}\n\nThis code expires in 10 minutes. Completing verification awards +30 points and unlocks eligibility for the green verified icon.\n\nSent from PeaceTweet (connect.peacetweet@gmail.com). If you did not request this, you can safely ignore this message.`;
+  const html = `<div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e4e6eb;border-radius:14px;background:#ffffff;">
+    <h2 style="color:#059669;margin:0 0 12px 0;font-size:20px;">PeaceTweet Email Verification</h2>
+    <p style="margin:0 0 12px 0;color:#1c1e21;font-size:15px;">Assalamu Alaikum <strong>${safeName}</strong>,</p>
+    <p style="margin:0 0 16px 0;color:#4b5563;font-size:14px;line-height:1.5;">Use the 6-digit verification code below to verify your email address, earn <strong>+30 points</strong>, and qualify for the <strong>Green Verified Icon</strong>:</p>
+    <div style="font-size:30px;font-weight:800;letter-spacing:8px;text-align:center;padding:16px 20px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;border-radius:12px;margin:18px 0;">${code}</div>
+    <p style="font-size:13px;color:#65676b;margin:0 0 16px 0;">This code expires in <strong>10 minutes</strong>.</p>
+    <hr style="border:none;border-top:1px solid #f0f2f5;margin:16px 0;" />
+    <p style="font-size:12px;color:#8a8d91;margin:0;">PeaceTweet • connect.peacetweet@gmail.com<br/>If you did not request this code, you can safely ignore this email.</p>
   </div>`;
 
   const resendKey = process.env.RESEND_API_KEY?.trim();
@@ -162,7 +112,7 @@ const dispatchVerificationEmail = async (params: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM || 'PeaceTweet <onboarding@resend.dev>',
+        from: process.env.EMAIL_FROM || envVar.EMAIL_FROM || 'PeaceTweet <onboarding@resend.dev>',
         to: [to],
         subject,
         html,
@@ -179,28 +129,66 @@ const dispatchVerificationEmail = async (params: {
     return 'resend';
   }
 
-  const smtpUser = (process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
-  const smtpPass = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
+  const smtpHost = (process.env.SMTP_HOST || envVar.SMTP_HOST || 'smtp.gmail.com').trim();
+  const smtpPort = Number(process.env.SMTP_PORT || envVar.SMTP_PORT || 465);
+  const smtpUser = (
+    process.env.SMTP_USER ||
+    envVar.GMAIL_USER ||
+    process.env.GMAIL_USER ||
+    ''
+  ).trim();
+  const rawPass = (
+    process.env.SMTP_PASS ||
+    envVar.GMAIL_APP_PASSWORD ||
+    process.env.GMAIL_APP_PASSWORD ||
+    ''
+  ).trim();
+  const smtpPass = smtpHost.toLowerCase().includes('gmail.com')
+    ? rawPass.replace(/\s+/g, '')
+    : rawPass;
+
   if (smtpUser && smtpPass) {
-    const smtpHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-    const smtpPort = Number(process.env.SMTP_PORT || 465);
-    const fromAddr = (process.env.SMTP_FROM || process.env.EMAIL_FROM || smtpUser).trim();
-    await sendViaSmtpTls({
+    const fromHeader = (
+      process.env.SMTP_FROM ||
+      process.env.EMAIL_FROM ||
+      envVar.EMAIL_FROM ||
+      `PeaceTweet <${smtpUser}>`
+    ).trim();
+
+    const transporter = getSmtpTransporter({
       host: smtpHost,
       port: smtpPort,
       user: smtpUser,
       pass: smtpPass,
-      from: fromAddr,
-      to,
-      subject,
-      html,
-      text,
     });
+
+    try {
+      await transporter.sendMail({
+        from: fromHeader,
+        to,
+        subject,
+        text,
+        html,
+      });
+    } catch (err: any) {
+      if (err?.code === 'EAUTH' || err?.responseCode === 535) {
+        throw new AppError(
+          httpStatus.BAD_GATEWAY,
+          'Gmail SMTP authentication failed. Please verify GMAIL_APP_PASSWORD for connect.peacetweet@gmail.com.',
+        );
+      }
+      throw new AppError(
+        httpStatus.BAD_GATEWAY,
+        `Failed sending verification email via SMTP: ${err?.message || 'Unknown error'}`,
+      );
+    }
     return 'smtp';
   }
 
   if (envVar.NODE_ENV !== 'production') {
-    console.info(`[DEV EMAIL VERIFICATION] OTP for ${to}: ${code}`);
+    console.info(
+      `[DEV EMAIL VERIFICATION] Set GMAIL_APP_PASSWORD in .env to send from connect.peacetweet@gmail.com — OTP for ${to}: ${code}`,
+    );
     return 'dev';
   }
 
@@ -333,11 +321,20 @@ export const sendEmailVerificationCode = async (userId: string, requestedEmail?:
   }
 
   const cooldownUntil = await cacheService.get<number>(cooldownCacheKey(userId));
-  if (cooldownUntil && Date.now() < cooldownUntil) {
-    const waitSec = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 1000));
+  const now = Date.now();
+  if (cooldownUntil && now < cooldownUntil) {
+    const waitSec = Math.max(1, Math.ceil((cooldownUntil - now) / 1000));
     throw new AppError(
       httpStatus.TOO_MANY_REQUESTS,
       `Please wait ${waitSec}s before requesting another verification code.`,
+    );
+  }
+
+  const hourly = await cacheService.get<HourlyOtpWindow>(hourlyRateCacheKey(userId));
+  if (hourly && now < hourly.expiresAt && hourly.count >= MAX_HOURLY_OTP_SENDS) {
+    throw new AppError(
+      httpStatus.TOO_MANY_REQUESTS,
+      'Too many verification code requests. Please try again later.',
     );
   }
 
@@ -346,12 +343,13 @@ export const sendEmailVerificationCode = async (userId: string, requestedEmail?:
     codeHash: hashOtpCode(userId, targetEmail, code),
     email: targetEmail,
     attempts: 0,
+    expiresAt: now + OTP_TTL_SECONDS * 1000,
   };
 
   await cacheService.set(otpCacheKey(userId), record, OTP_TTL_SECONDS);
   await cacheService.set(
     cooldownCacheKey(userId),
-    Date.now() + RESEND_COOLDOWN_SECONDS * 1000,
+    now + RESEND_COOLDOWN_SECONDS * 1000,
     RESEND_COOLDOWN_SECONDS,
   );
 
@@ -368,12 +366,29 @@ export const sendEmailVerificationCode = async (userId: string, requestedEmail?:
     throw err;
   }
 
+  const activeHourly = hourly && Date.now() < hourly.expiresAt ? hourly : null;
+  const hourlyExpiresAt = activeHourly
+    ? activeHourly.expiresAt
+    : Date.now() + HOURLY_WINDOW_SECONDS * 1000;
+  const hourlyTtl = Math.max(1, Math.ceil((hourlyExpiresAt - Date.now()) / 1000));
+  await cacheService
+    .set(
+      hourlyRateCacheKey(userId),
+      {
+        count: (activeHourly?.count || 0) + 1,
+        expiresAt: hourlyExpiresAt,
+      },
+      hourlyTtl,
+    )
+    .catch(() => {});
+
   return {
     alreadyVerified: false,
     sent: true,
     email: targetEmail,
     deliveryMode,
     expiresInSeconds: OTP_TTL_SECONDS,
+    cooldownSeconds: RESEND_COOLDOWN_SECONDS,
     ...(deliveryMode === 'dev' ? { devCode: code } : {}),
   };
 };
@@ -389,7 +404,10 @@ export const confirmEmailVerificationCode = async (
   }
 
   const cached = await cacheService.get<CachedOtpRecord>(otpCacheKey(userId));
-  if (!cached) {
+  if (!cached || (cached.expiresAt && Date.now() > cached.expiresAt)) {
+    if (cached) {
+      await cacheService.del(otpCacheKey(userId)).catch(() => {});
+    }
     throw new AppError(
       httpStatus.BAD_REQUEST,
       'Verification code expired or not found. Please request a new code.',
@@ -416,14 +434,25 @@ export const confirmEmailVerificationCode = async (
     const nextAttempts = cached.attempts + 1;
     if (nextAttempts >= MAX_OTP_ATTEMPTS) {
       await cacheService.del(otpCacheKey(userId)).catch(() => {});
-    } else {
-      await cacheService.set(
-        otpCacheKey(userId),
-        { ...cached, attempts: nextAttempts },
-        OTP_TTL_SECONDS,
+      throw new AppError(
+        httpStatus.TOO_MANY_REQUESTS,
+        'Too many invalid attempts. Please request a new verification code.',
       );
     }
-    throw new AppError(httpStatus.BAD_REQUEST, 'Invalid verification code.');
+
+    const remainingTtl = cached.expiresAt
+      ? Math.max(1, Math.ceil((cached.expiresAt - Date.now()) / 1000))
+      : OTP_TTL_SECONDS;
+    await cacheService.set(
+      otpCacheKey(userId),
+      { ...cached, attempts: nextAttempts },
+      remainingTtl,
+    );
+    const remainingAttempts = MAX_OTP_ATTEMPTS - nextAttempts;
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      `Invalid verification code. ${remainingAttempts} attempts remaining.`,
+    );
   }
 
   await Promise.all([

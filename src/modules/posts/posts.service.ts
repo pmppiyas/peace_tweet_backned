@@ -1098,6 +1098,8 @@ export class PostsService {
           name: c.author.name,
           username: c.author.username,
           avatar: c.author.avatarUrl || null,
+          userStatus: c.author.userStatus || 'NON_VERIFIED',
+          activeAvatarFrame: c.author.activeAvatarFrame || null,
         },
         replyCount: 0,
         replies: [],
