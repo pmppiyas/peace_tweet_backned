@@ -537,6 +537,7 @@ export class GroupsService {
             id: true,
             name: true,
             username: true,
+            avatarUrl: true,
           },
         },
       },
@@ -559,7 +560,7 @@ export class GroupsService {
         id: m.user.id,
         name: m.user.name,
         username: m.user.username,
-        avatarUrl: null,
+        avatarUrl: m.user.avatarUrl || null,
       },
     }));
 
@@ -900,6 +901,8 @@ export class GroupsService {
             name: true,
             username: true,
             avatarUrl: true,
+            userStatus: true,
+            activeAvatarFrame: true,
           },
         },
         dua: {
@@ -1011,19 +1014,94 @@ export class GroupsService {
     await this.assertGroupMember(groupId, userId);
 
     const postType = dto.type || PostType.TEXT;
+    let finalDuaId: string | null = dto.duaId || null;
+    let finalBloodRequestId: string | null = dto.bloodRequestId || null;
 
     if (postType === PostType.DUA) {
-      if (!dto.duaId) {
-        throw new BadRequestException('duaId is required when post type is DUA.');
+      if (!finalDuaId && dto.duaData) {
+        const transliteration = (
+          dto.duaData.transliteration ||
+          (dto.duaData as any).duaBangla ||
+          ''
+        ).trim();
+        const meaning = (
+          dto.duaData.meaning ||
+          dto.duaData.meaningBangla ||
+          ''
+        ).trim();
+        const fadilah = dto.duaData.fadilah ? dto.duaData.fadilah.trim() : null;
+        const arabicText = dto.duaData.arabicText ? dto.duaData.arabicText.trim() : null;
+
+        const createdDua = await this.prisma.dua.create({
+          data: {
+            transliteration: transliteration || null,
+            meaning,
+            fadilah,
+            arabicText,
+            createdById: userId,
+            status: 'PUBLISHED',
+          },
+        });
+        finalDuaId = createdDua.id;
+      } else if (finalDuaId) {
+        const duaExists = await this.prisma.dua.findUnique({
+          where: { id: finalDuaId },
+        });
+        if (!duaExists) {
+          throw new NotFoundException(`Dua with ID '${finalDuaId}' does not exist.`);
+        }
+      } else {
+        throw new BadRequestException('Either duaId or duaData is required when post type is DUA.');
       }
-      const duaExists = await this.prisma.dua.findUnique({
-        where: { id: dto.duaId },
-      });
-      if (!duaExists) {
-        throw new NotFoundException(`Dua with ID '${dto.duaId}' does not exist.`);
+    } else if (postType === PostType.BLOOD_REQUEST) {
+      if (!finalBloodRequestId && dto.bloodRequestData) {
+        const bData = dto.bloodRequestData;
+        const createdBloodRequest = await this.prisma.bloodRequest.create({
+          data: {
+            requesterId: userId,
+            patientName: bData.patientName.trim(),
+            patientAge: bData.patientAge ? Number(bData.patientAge) : null,
+            problem: bData.problem?.trim() || null,
+            bloodGroup: bData.bloodGroup,
+            units: bData.units ? Number(bData.units) : 1,
+            hospitalName: bData.hospitalName.trim(),
+            location: bData.location.trim(),
+            contactNumber: bData.contactNumber.trim(),
+            alternateContact: bData.alternateContact?.trim() || null,
+            neededDate: new Date(bData.neededDate),
+            forMyself: Boolean(bData.forMyself),
+          },
+        });
+        finalBloodRequestId = createdBloodRequest.id;
+      } else if (finalBloodRequestId) {
+        const reqExists = await this.prisma.bloodRequest.findUnique({
+          where: { id: finalBloodRequestId },
+        });
+        if (!reqExists) {
+          throw new NotFoundException(
+            `Blood Request with ID '${finalBloodRequestId}' does not exist.`,
+          );
+        }
+      } else {
+        throw new BadRequestException(
+          'Either bloodRequestId or bloodRequestData is required for blood request posts.',
+        );
       }
-    } else if (!dto.content || !dto.content.trim()) {
-      throw new BadRequestException(`Content is required for ${postType} posts.`);
+    }
+
+    const normalizedMediaUrls: string[] = Array.isArray(dto.mediaUrls)
+      ? dto.mediaUrls.filter((u: any) => typeof u === 'string' && u.trim().length > 0)
+      : typeof dto.mediaUrls === 'string' && (dto.mediaUrls as string).trim()
+      ? [(dto.mediaUrls as string).trim()]
+      : [];
+
+    if (
+      postType !== PostType.DUA &&
+      postType !== PostType.BLOOD_REQUEST &&
+      !dto.content?.trim() &&
+      normalizedMediaUrls.length === 0
+    ) {
+      throw new BadRequestException(`Content or photo is required for ${postType} posts.`);
     }
 
     const post = await this.db.post.create({
@@ -1032,7 +1110,11 @@ export class GroupsService {
         groupId,
         type: postType,
         content: dto.content?.trim() || null,
-        duaId: dto.duaId || null,
+        mediaUrls: normalizedMediaUrls,
+        mediaLayout: dto.mediaLayout ? dto.mediaLayout.trim() : 'COLLAGE',
+        feeling: dto.feeling?.trim() || null,
+        duaId: finalDuaId,
+        bloodRequestId: finalBloodRequestId,
         visibility: PostVisibility.GROUP,
         status: PostStatus.PUBLISHED,
       },
@@ -1042,6 +1124,9 @@ export class GroupsService {
             id: true,
             name: true,
             username: true,
+            avatarUrl: true,
+            userStatus: true,
+            activeAvatarFrame: true,
           },
         },
         dua: {
@@ -1054,10 +1139,25 @@ export class GroupsService {
             audios: true,
           },
         },
+        bloodRequest: {
+          include: {
+            requester: {
+              select: {
+                id: true,
+                name: true,
+                username: true,
+                avatarUrl: true,
+              },
+            },
+            donations: true,
+          },
+        },
         _count: {
           select: {
             reactions: true,
             comments: true,
+            shares: true,
+            reposts: true,
           },
         },
       },
@@ -1218,6 +1318,9 @@ export class GroupsService {
       groupId: post.groupId,
       type: post.type,
       content: post.content,
+      mediaUrls: post.mediaUrls || [],
+      mediaLayout: post.mediaLayout || 'COLLAGE',
+      feeling: post.feeling || null,
       createdAt: post.createdAt,
       visibility: post.visibility,
       status: post.status,
@@ -1226,6 +1329,8 @@ export class GroupsService {
         name: post.author?.name,
         username: post.author?.username,
         avatar: post.author?.avatarUrl || null,
+        userStatus: post.author?.userStatus || 'NON_VERIFIED',
+        activeAvatarFrame: post.author?.activeAvatarFrame || null,
       },
       originalPostId: post.originalPostId || null,
       originalPost: post.originalPost
@@ -1282,7 +1387,8 @@ export class GroupsService {
             id: post.dua.id,
             fadilah: post.dua.fadilah,
             transliteration: post.dua.transliteration,
-            meaningBangla: post.dua.meaningBangla,
+            meaning: post.dua.meaning,
+            meaningBangla: post.dua.meaningBangla || post.dua.meaning,
             arabicText: post.dua.arabicText,
             references:
               post.dua.references?.map((r: any) => ({

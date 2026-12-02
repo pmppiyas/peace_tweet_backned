@@ -61,6 +61,10 @@ const searchGlobal = async (params: SearchQueryParams) => {
               username: true,
               avatarUrl: true,
               userStatus: true,
+              location: true,
+              city: true,
+              state: true,
+              country: true,
               badges: {
                 select: {
                   id: true,
@@ -250,12 +254,66 @@ const searchGlobal = async (params: SearchQueryParams) => {
           })
         : Promise.resolve([]);
 
-    const [users, duas, groups, rawPosts] = await Promise.all([
+    const [rawUsers, duas, groups, rawPosts] = await Promise.all([
       userPromise,
       duaPromise,
       groupPromise,
       postPromise,
     ]);
+
+    let users: any[] = (rawUsers as any[]) || [];
+    if (users.length > 0) {
+      const targetIds = users.map((u: any) => u.id).filter((id: string) => id !== userId);
+      const friendships =
+        userId && targetIds.length > 0
+          ? await prisma.friendship.findMany({
+              where: {
+                OR: [
+                  { senderId: userId, receiverId: { in: targetIds } },
+                  { senderId: { in: targetIds }, receiverId: userId },
+                ],
+              },
+              select: {
+                id: true,
+                senderId: true,
+                receiverId: true,
+                status: true,
+              },
+            })
+          : [];
+
+      const relMap = new Map<
+        string,
+        { id: string; senderId: string; receiverId: string; status: string }
+      >();
+      friendships.forEach((f) => {
+        const otherId = f.senderId === userId ? f.receiverId : f.senderId;
+        relMap.set(otherId, f);
+      });
+
+      users = users.map((u: any) => {
+        const rel = userId ? relMap.get(u.id) : undefined;
+        let friendshipStatus: 'SELF' | 'FRIENDS' | 'REQUEST_SENT' | 'REQUEST_RECEIVED' | 'NONE' =
+          'NONE';
+        if (userId && u.id === userId) {
+          friendshipStatus = 'SELF';
+        } else if (rel?.status === 'ACCEPTED') {
+          friendshipStatus = 'FRIENDS';
+        } else if (rel?.status === 'PENDING') {
+          friendshipStatus = rel.senderId === userId ? 'REQUEST_SENT' : 'REQUEST_RECEIVED';
+        }
+
+        const formattedLocation =
+          u.location || [u.city, u.state, u.country].filter(Boolean).join(', ') || null;
+
+        return {
+          ...u,
+          location: formattedLocation,
+          friendshipStatus,
+          friendshipRequestId: rel?.status === 'PENDING' ? rel.id : null,
+        };
+      });
+    }
 
     let formattedPosts: any[] = (rawPosts as any[]) || [];
 

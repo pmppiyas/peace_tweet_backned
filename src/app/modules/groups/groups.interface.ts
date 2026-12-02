@@ -23,7 +23,32 @@ export interface IChangeMemberRoleInput {
 }
 
 export interface ICreateGroupPostInput {
-  content: string;
+  content?: string;
   type?: PostType;
+  mediaUrls?: string[];
+  mediaLayout?: string;
+  feeling?: string;
   duaId?: string;
+  duaData?: {
+    title?: string;
+    transliteration?: string;
+    meaning?: string;
+    meaningBangla?: string;
+    fadilah?: string;
+    arabicText?: string;
+  };
+  bloodRequestId?: string;
+  bloodRequestData?: {
+    patientName: string;
+    patientAge?: number;
+    problem?: string;
+    bloodGroup: string;
+    units?: number;
+    hospitalName: string;
+    location: string;
+    contactNumber: string;
+    alternateContact?: string;
+    neededDate: string | Date;
+    forMyself?: boolean;
+  };
 }

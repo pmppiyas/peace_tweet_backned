@@ -1,7 +1,11 @@
+import { GroupVisibility, NotificationType } from '@prisma/client';
+import httpStatus from 'http-status-codes';
 import { GroupsService } from '../../../modules/groups/groups.service';
+import AppError from '../../utils/appError';
 import { prisma } from '../../config/prisma';
 import { cacheService } from '../../config/cache';
 import { ICreateGroupInput, ICreateGroupPostInput, IUpdateGroupInput } from './groups.interface';
+import { notificationsServices } from '../notifications/notifications.services';
 import { pointsServices } from '../points/points.services';
 
 const serviceInstance = new GroupsService(prisma as any);
@@ -216,6 +220,121 @@ const createGroupPost = async (groupId: string, userId: string, dto: ICreateGrou
   return result;
 };
 
+const inviteFriendToGroup = async (
+  groupId: string,
+  inviterId: string,
+  targetUserId: string,
+) => {
+  if (inviterId === targetUserId) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'You cannot invite yourself to a group');
+  }
+
+  const group = await prisma.group.findUnique({
+    where: { id: groupId },
+    select: { id: true, name: true, slug: true, visibility: true },
+  });
+  if (!group) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Group not found');
+  }
+
+  if (group.visibility === GroupVisibility.PRIVATE) {
+    const inviterMembership = await prisma.groupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: inviterId } },
+      select: { id: true },
+    });
+    if (!inviterMembership) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        'Only group members can invite friends to a private group',
+      );
+    }
+  }
+
+  const targetUser = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true },
+  });
+  if (!targetUser) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Friend user not found');
+  }
+
+  const existingMember = await prisma.groupMember.findUnique({
+    where: { groupId_userId: { groupId, userId: targetUserId } },
+    select: { id: true },
+  });
+  if (existingMember) {
+    return {
+      invited: false,
+      alreadyMember: true,
+      alreadyInvited: false,
+      message: 'User is already a member of this group',
+    };
+  }
+
+  const entityIdentifiers = [group.slug, group.id].filter(Boolean) as string[];
+  const existingInvite = await prisma.notification.findFirst({
+    where: {
+      recipientId: targetUserId,
+      actorId: inviterId,
+      entityType: 'GROUP_INVITE',
+      entityId: { in: entityIdentifiers },
+      isRead: false,
+    },
+    select: { id: true },
+  });
+
+  if (existingInvite) {
+    return {
+      invited: true,
+      alreadyMember: false,
+      alreadyInvited: true,
+      message: 'Group invitation already sent',
+    };
+  }
+
+  await notificationsServices.createNotification({
+    recipientId: targetUserId,
+    actorId: inviterId,
+    type: NotificationType.SYSTEM,
+    title: group.name,
+    message: `invited you to join "${group.name}".`,
+    entityId: group.slug || group.id,
+    entityType: 'GROUP_INVITE',
+  });
+
+  return {
+    invited: true,
+    alreadyMember: false,
+    alreadyInvited: false,
+    message: 'Group invitation sent',
+  };
+};
+
+const getSentGroupInvites = async (groupId: string, inviterId: string) => {
+  const group = await prisma.group.findUnique({
+    where: { id: groupId },
+    select: { id: true, slug: true },
+  });
+  if (!group) {
+    return { invitedUserIds: [] as string[] };
+  }
+
+  const entityIdentifiers = [group.slug, group.id].filter(Boolean) as string[];
+  const rows = await prisma.notification.findMany({
+    where: {
+      actorId: inviterId,
+      entityType: 'GROUP_INVITE',
+      entityId: { in: entityIdentifiers },
+      isRead: false,
+    },
+    select: { recipientId: true },
+  });
+
+  return {
+    invitedUserIds: Array.from(new Set(rows.map((r) => r.recipientId))),
+  };
+};
+
 export const groupsServices = {
   createGroup,
   discoverGroups,
@@ -236,4 +355,6 @@ export const groupsServices = {
   getMembershipStatus,
   getGroupPosts,
   createGroupPost,
+  inviteFriendToGroup,
+  getSentGroupInvites,
 };

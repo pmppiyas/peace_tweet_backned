@@ -9,6 +9,7 @@ const serviceInstance = new FriendsService(prisma as any);
 const invalidateFriendsCache = async () => {
   try {
     await cacheService.delPattern('friends:*');
+    await cacheService.delPattern('search:*');
     await cacheService.delPattern('feed:*');
   } catch (err: any) {
     console.warn('Cache invalidation error in friends:', err.message);

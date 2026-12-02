@@ -6,6 +6,7 @@ import {
   changeMemberRoleZodSchema,
   createGroupPostZodSchema,
   createGroupZodSchema,
+  inviteToGroupZodSchema,
   updateGroupZodSchema,
 } from './groups.validation';
 
@@ -13,7 +14,7 @@ const router = Router();
 
 router.post('/', checkAuth(), validateRequest(createGroupZodSchema), groupsController.createGroup);
 router.get('/', optionalAuth(), groupsController.discoverGroups);
-router.get('/me', checkAuth(), groupsController.getMyGroups);
+router.get('/me', optionalAuth(), groupsController.getMyGroups);
 router.get('/by-id/:groupId', optionalAuth(), groupsController.getGroupById);
 router.get('/:groupId/membership', optionalAuth(), groupsController.getMembershipStatus);
 router.get('/:groupId/members', optionalAuth(), groupsController.getMembers);
@@ -44,6 +45,13 @@ router.post(
   checkAuth(),
   validateRequest(createGroupPostZodSchema),
   groupsController.createGroupPost,
+);
+router.get('/:groupId/invites/sent', checkAuth(), groupsController.getSentGroupInvites);
+router.post(
+  '/:groupId/invite',
+  checkAuth(),
+  validateRequest(inviteToGroupZodSchema),
+  groupsController.inviteToGroup,
 );
 router.get('/:slug', optionalAuth(), groupsController.getGroupBySlug);
 router.patch(

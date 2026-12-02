@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import httpStatus from 'http-status-codes';
+import AppError from '../../utils/appError';
 import { catchAsync } from '../../utils/catchAsync';
 import { queryPick } from '../../utils/queryPick';
 import { sendResponse } from '../../utils/sendResponse';
@@ -39,7 +40,10 @@ const getMyGroups = catchAsync(async (req: Request & { user?: any }, res: Respon
     'visibility',
     'userId',
   ]);
-  const targetUserId = (query.userId as string) || req.user.id;
+  const targetUserId = (query.userId as string) || req.user?.id;
+  if (!targetUserId) {
+    throw new AppError(httpStatus.UNAUTHORIZED, 'Authentication required');
+  }
   const result = await groupsServices.getMyGroups(targetUserId, query);
   sendResponse(res, {
     statusCode: httpStatus.OK,
@@ -234,6 +238,30 @@ const createGroupPost = catchAsync(async (req: Request & { user?: any }, res: Re
   });
 });
 
+const inviteToGroup = catchAsync(async (req: Request & { user?: any }, res: Response) => {
+  const result = await groupsServices.inviteFriendToGroup(
+    req.params.groupId,
+    req.user.id,
+    req.body.targetUserId,
+  );
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    success: true,
+    message: result.message || 'Group invitation sent',
+    data: result,
+  });
+});
+
+const getSentGroupInvites = catchAsync(async (req: Request & { user?: any }, res: Response) => {
+  const result = await groupsServices.getSentGroupInvites(req.params.groupId, req.user.id);
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    success: true,
+    message: 'Sent group invites retrieved successfully',
+    data: result,
+  });
+});
+
 export const groupsController = {
   createGroup,
   discoverGroups,
@@ -254,4 +282,6 @@ export const groupsController = {
   getMembershipStatus,
   getGroupPosts,
   createGroupPost,
+  inviteToGroup,
+  getSentGroupInvites,
 };
