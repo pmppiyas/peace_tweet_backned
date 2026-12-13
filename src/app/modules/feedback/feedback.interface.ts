@@ -7,6 +7,7 @@ export interface ICreateFeedbackPayload {
   subject: string;
   description: string;
   mediaUrls?: string[];
+  sendEmail?: boolean;
 }
 
 export interface IFeedbackFilter {

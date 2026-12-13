@@ -1,5 +1,6 @@
 import httpStatus from 'http-status-codes';
 import { prisma } from '../../config/prisma';
+import { dispatchSupportEmail } from '../../helper/mailHelper';
 import AppError from '../../utils/appError';
 import {
   ICreateFeedbackPayload,
@@ -33,7 +34,20 @@ const createFeedback = async (
     },
   });
 
-  return result;
+  let emailSent = false;
+  if (payload.sendEmail) {
+    const emailResult = await dispatchSupportEmail({
+      replyTo: payload.email.trim().toLowerCase(),
+      subject: payload.subject.trim(),
+      text: payload.description.trim(),
+    });
+    emailSent = emailResult.sent;
+  }
+
+  return {
+    ...result,
+    emailSent,
+  };
 };
 
 const getAllFeedbacks = async (filters: IFeedbackFilter) => {
