@@ -12,6 +12,8 @@ import { PostVisibility } from '../../common/enums/post-visibility.enum';
 import { GroupMemberRole } from '../../common/enums/group-member-role.enum';
 import { Role } from '../../common/enums/role.enum';
 import { ActiveUserData } from '../../common/interfaces/active-user-data.interface';
+import { emitNotificationToUser, emitUnreadNotificationCount } from '../../socket';
+import { invalidateNotificationCache } from '../../app/modules/notifications/notifications.services';
 
 @Injectable()
 export class SharesService {
@@ -200,7 +202,7 @@ export class SharesService {
       // Notification to original author if different user
       if (targetAuthorId && targetAuthorId !== userId) {
         try {
-          await tx.notification.create({
+          const shareNotif = await tx.notification.create({
             data: {
               recipientId: targetAuthorId,
               actorId: userId,
@@ -210,7 +212,28 @@ export class SharesService {
               title: 'Post shared',
               message: 'Someone shared your content.',
             },
+            include: {
+              actor: {
+                select: {
+                  id: true,
+                  name: true,
+                  username: true,
+                  avatarUrl: true,
+                },
+              },
+            },
           });
+          if (shareNotif) {
+            invalidateNotificationCache(targetAuthorId)
+              .then(async () => {
+                emitNotificationToUser(targetAuthorId, shareNotif);
+                const unread = await this.prisma.notification.count({
+                  where: { recipientId: targetAuthorId, isRead: false },
+                });
+                emitUnreadNotificationCount(targetAuthorId, unread);
+              })
+              .catch(() => {});
+          }
         } catch (e: any) {
           // Non-blocking notification error
         }

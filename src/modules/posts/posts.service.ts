@@ -16,7 +16,13 @@ import { CreateCommentDto } from './dto/create-comment.dto';
 import { CreatePostDto } from './dto/create-post.dto';
 import { QueryFeedDto } from './dto/query-feed.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
-import { emitNotificationToUser, emitUnreadNotificationCount } from '../../socket';
+import {
+  emitNotificationToUser,
+  emitUnreadNotificationCount,
+  emitPostReactionUpdated,
+  emitPostCommentCreated,
+} from '../../socket';
+import { invalidateNotificationCache } from '../../app/modules/notifications/notifications.services';
 
 @Injectable()
 export class PostsService {
@@ -1012,6 +1018,7 @@ export class PostsService {
         })
         .then(async (notif: any) => {
           if (notif) {
+            await invalidateNotificationCache(post.authorId);
             emitNotificationToUser(post.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: post.authorId, isRead: false },
@@ -1024,6 +1031,13 @@ export class PostsService {
 
     const count = await this.db.reaction.count({
       where: { postId },
+    });
+
+    emitPostReactionUpdated({
+      postId,
+      reactionCount: count,
+      actorId: userId,
+      hasReacted: true,
     });
 
     return {
@@ -1043,6 +1057,13 @@ export class PostsService {
 
     const count = await this.db.reaction.count({
       where: { postId },
+    });
+
+    emitPostReactionUpdated({
+      postId,
+      reactionCount: count,
+      actorId: userId,
+      hasReacted: false,
     });
 
     return {
@@ -1196,6 +1217,7 @@ export class PostsService {
         })
         .then(async (notif: any) => {
           if (notif) {
+            await invalidateNotificationCache(parentComment.authorId);
             emitNotificationToUser(parentComment.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: parentComment.authorId, isRead: false },
@@ -1235,6 +1257,7 @@ export class PostsService {
         })
         .then(async (notif: any) => {
           if (notif) {
+            await invalidateNotificationCache(post.authorId);
             emitNotificationToUser(post.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: post.authorId, isRead: false },
@@ -1249,23 +1272,31 @@ export class PostsService {
       where: { postId },
     });
 
-    return {
-      comment: {
-        id: comment.id,
-        postId: comment.postId,
-        parentId: (comment as any).parentId || null,
-        content: comment.content,
-        createdAt: comment.createdAt,
-        updatedAt: comment.updatedAt,
-        author: {
-          id: comment.author.id,
-          name: comment.author.name,
-          username: comment.author.username,
-          avatar: comment.author.avatarUrl || null,
-        },
-        replyCount: 0,
-        replies: [],
+    const formattedComment = {
+      id: comment.id,
+      postId: comment.postId,
+      parentId: (comment as any).parentId || null,
+      content: comment.content,
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+      author: {
+        id: comment.author.id,
+        name: comment.author.name,
+        username: comment.author.username,
+        avatar: comment.author.avatarUrl || null,
       },
+      replyCount: 0,
+      replies: [],
+    };
+
+    emitPostCommentCreated({
+      postId,
+      commentCount,
+      comment: formattedComment,
+    });
+
+    return {
+      comment: formattedComment,
       commentCount,
     };
   }

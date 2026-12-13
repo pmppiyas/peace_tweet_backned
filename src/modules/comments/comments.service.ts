@@ -8,7 +8,13 @@ import { GroupVisibility } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { Role } from '../../common/enums/role.enum';
 import { ActiveUserData } from '../../common/interfaces/active-user-data.interface';
-import { emitNotificationToUser, emitUnreadNotificationCount } from '../../socket';
+import {
+  emitNotificationToUser,
+  emitUnreadNotificationCount,
+  emitPostCommentCreated,
+  emitPostCommentDeleted,
+} from '../../socket';
+import { invalidateNotificationCache } from '../../app/modules/notifications/notifications.services';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
 
@@ -227,6 +233,7 @@ export class CommentsService {
         })
         .then(async (notif: any) => {
           if (notif) {
+            await invalidateNotificationCache(parentComment.authorId);
             emitNotificationToUser(parentComment.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: parentComment.authorId, isRead: false },
@@ -262,6 +269,7 @@ export class CommentsService {
         })
         .then(async (notif: any) => {
           if (notif) {
+            await invalidateNotificationCache(post.authorId);
             emitNotificationToUser(post.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: post.authorId, isRead: false },
@@ -276,18 +284,26 @@ export class CommentsService {
       where: { postId: resolvedPostId },
     });
 
+    const formattedComment = {
+      id: comment.id,
+      postId: comment.postId,
+      parentId: (comment as any).parentId || null,
+      content: comment.content,
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+      author: this.formatAuthor(comment.author),
+      replyCount: 0,
+      replies: [],
+    };
+
+    emitPostCommentCreated({
+      postId: resolvedPostId,
+      commentCount,
+      comment: formattedComment,
+    });
+
     return {
-      comment: {
-        id: comment.id,
-        postId: comment.postId,
-        parentId: (comment as any).parentId || null,
-        content: comment.content,
-        createdAt: comment.createdAt,
-        updatedAt: comment.updatedAt,
-        author: this.formatAuthor(comment.author),
-        replyCount: 0,
-        replies: [],
-      },
+      comment: formattedComment,
       commentCount,
     };
   }
@@ -397,10 +413,18 @@ export class CommentsService {
       where: { postId },
     });
 
+    const deletedIds = Array.from(idsToDelete);
+    emitPostCommentDeleted({
+      postId,
+      commentCount,
+      commentId,
+      deletedIds,
+    });
+
     return {
       success: true,
       deletedId: commentId,
-      deletedIds: Array.from(idsToDelete),
+      deletedIds,
       postId,
       commentCount,
       message: 'Comment deleted successfully.',

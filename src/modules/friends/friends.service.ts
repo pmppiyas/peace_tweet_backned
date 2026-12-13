@@ -16,6 +16,7 @@ import {
 import { PrismaService } from '../../database/prisma.service';
 import { FriendQueryDto, FriendRequestQueryDto } from './dto/friend-query.dto';
 import { emitNotificationToUser, emitUnreadNotificationCount } from '../../socket';
+import { invalidateNotificationCache } from '../../app/modules/notifications/notifications.services';
 
 @Injectable()
 export class FriendsService {
@@ -106,6 +107,7 @@ export class FriendsService {
           })
           .then(async (notif: any) => {
             if (notif) {
+              await invalidateNotificationCache(receiverId);
               emitNotificationToUser(receiverId, notif);
               const unread = await this.prisma.notification.count({
                 where: { recipientId: receiverId, isRead: false },
@@ -278,6 +280,7 @@ export class FriendsService {
         })
         .then(async (notif: any) => {
           if (notif) {
+            await invalidateNotificationCache(request.senderId);
             emitNotificationToUser(request.senderId, notif);
             const unread = await this.prisma.notification.count({
               where: { recipientId: request.senderId, isRead: false },

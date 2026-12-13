@@ -4,9 +4,13 @@ import { cacheService } from '../../config/cache';
 import { ICreateNotificationInput, INotificationQuery } from './notifications.interface';
 import { emitNotificationToUser, emitUnreadNotificationCount } from '../../../socket';
 
-const invalidateNotificationCache = async (userId: string) => {
+export const invalidateNotificationCache = async (userId: string) => {
+  if (!userId) return;
   try {
-    await cacheService.delPattern(`notifications:*:${userId}*`);
+    await Promise.all([
+      cacheService.delPattern(`notifications:*:${userId}*`),
+      cacheService.del(`notifications:unread:${userId}`),
+    ]);
   } catch (err: any) {
     console.warn('Cache invalidation error in notifications:', err.message);
   }

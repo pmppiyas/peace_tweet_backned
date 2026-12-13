@@ -469,3 +469,53 @@ export const emitConversationDeleted = (
     console.warn('Socket error on emitConversationDeleted:', err?.message);
   }
 };
+
+/**
+ * Broadcast real-time post reaction count update to connected clients
+ */
+export const emitPostReactionUpdated = (payload: {
+  postId: string;
+  reactionCount: number;
+  actorId: string;
+  hasReacted: boolean;
+}) => {
+  try {
+    if (!io || !payload?.postId) return;
+    io.emit('post:reaction_updated', payload);
+  } catch (err: any) {
+    console.warn('Socket error on emitPostReactionUpdated:', err?.message);
+  }
+};
+
+/**
+ * Broadcast real-time new comment & count to connected clients
+ */
+export const emitPostCommentCreated = (payload: {
+  postId: string;
+  commentCount: number;
+  comment?: any;
+}) => {
+  try {
+    if (!io || !payload?.postId) return;
+    io.emit('post:comment_created', payload);
+  } catch (err: any) {
+    console.warn('Socket error on emitPostCommentCreated:', err?.message);
+  }
+};
+
+/**
+ * Broadcast real-time comment deletion & updated count to connected clients
+ */
+export const emitPostCommentDeleted = (payload: {
+  postId: string;
+  commentCount: number;
+  commentId: string;
+  deletedIds?: string[];
+}) => {
+  try {
+    if (!io || !payload?.postId) return;
+    io.emit('post:comment_deleted', payload);
+  } catch (err: any) {
+    console.warn('Socket error on emitPostCommentDeleted:', err?.message);
+  }
+};
