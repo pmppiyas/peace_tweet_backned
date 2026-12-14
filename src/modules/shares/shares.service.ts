@@ -13,7 +13,6 @@ import { GroupMemberRole } from '../../common/enums/group-member-role.enum';
 import { Role } from '../../common/enums/role.enum';
 import { ActiveUserData } from '../../common/interfaces/active-user-data.interface';
 import { emitNotificationToUser, emitUnreadNotificationCount } from '../../socket';
-import { invalidateNotificationCache } from '../../app/modules/notifications/notifications.services';
 
 @Injectable()
 export class SharesService {
@@ -224,14 +223,10 @@ export class SharesService {
             },
           });
           if (shareNotif) {
-            invalidateNotificationCache(targetAuthorId)
-              .then(async () => {
-                emitNotificationToUser(targetAuthorId, shareNotif);
-                const unread = await this.prisma.notification.count({
-                  where: { recipientId: targetAuthorId, isRead: false },
-                });
-                emitUnreadNotificationCount(targetAuthorId, unread);
-              })
+            emitNotificationToUser(targetAuthorId, shareNotif);
+            this.prisma.notification
+              .count({ where: { recipientId: targetAuthorId, isRead: false } })
+              .then((unread) => emitUnreadNotificationCount(targetAuthorId, unread))
               .catch(() => {});
           }
         } catch (e: any) {

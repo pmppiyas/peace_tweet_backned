@@ -14,7 +14,6 @@ import {
   emitPostCommentCreated,
   emitPostCommentDeleted,
 } from '../../socket';
-import { invalidateNotificationCache } from '../../app/modules/notifications/notifications.services';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
 
@@ -233,7 +232,6 @@ export class CommentsService {
         })
         .then(async (notif: any) => {
           if (notif) {
-            await invalidateNotificationCache(parentComment.authorId);
             emitNotificationToUser(parentComment.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: parentComment.authorId, isRead: false },
@@ -269,7 +267,6 @@ export class CommentsService {
         })
         .then(async (notif: any) => {
           if (notif) {
-            await invalidateNotificationCache(post.authorId);
             emitNotificationToUser(post.authorId, notif);
             const unread = await this.db.notification.count({
               where: { recipientId: post.authorId, isRead: false },

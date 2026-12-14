@@ -4,16 +4,9 @@ import { cacheService } from '../../config/cache';
 import { ICreateNotificationInput, INotificationQuery } from './notifications.interface';
 import { emitNotificationToUser, emitUnreadNotificationCount } from '../../../socket';
 
-export const invalidateNotificationCache = async (userId: string) => {
-  if (!userId) return;
-  try {
-    await Promise.all([
-      cacheService.delPattern(`notifications:*:${userId}*`),
-      cacheService.del(`notifications:unread:${userId}`),
-    ]);
-  } catch (err: any) {
-    console.warn('Cache invalidation error in notifications:', err.message);
-  }
+export const invalidateNotificationCache = async (_userId: string) => {
+  // Notification lists and unread counts query Postgres directly for zero-lag consistency
+  return;
 };
 
 const createNotification = async (payload: ICreateNotificationInput) => {
@@ -45,9 +38,7 @@ const createNotification = async (payload: ICreateNotificationInput) => {
       },
     });
 
-    await invalidateNotificationCache(payload.recipientId);
-
-    // Emit real-time notification & updated count via Socket.io
+    // Emit real-time notification IMMEDIATELY (no cache scan blocking)
     emitNotificationToUser(payload.recipientId, created);
     prisma.notification
       .count({ where: { recipientId: payload.recipientId, isRead: false } })
@@ -66,58 +57,51 @@ const getNotifications = async (userId: string, query: INotificationQuery) => {
   const limit = Math.max(1, Math.min(50, Number(query.limit) || 20));
   const skip = (page - 1) * limit;
 
-  const cacheKey = `notifications:list:${userId}:${page}:${limit}:${query.isRead ?? 'all'}`;
+  const where: any = { recipientId: userId };
+  if (query.isRead !== undefined && query.isRead !== '') {
+    where.isRead = String(query.isRead) === 'true';
+  }
 
-  return cacheService.remember(cacheKey, 60, async () => {
-    const where: any = { recipientId: userId };
-    if (query.isRead !== undefined && query.isRead !== '') {
-      where.isRead = String(query.isRead) === 'true';
-    }
-
-    const [notifications, total, unreadCount] = await Promise.all([
-      prisma.notification.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          actor: {
-            select: {
-              id: true,
-              name: true,
-              username: true,
-              avatarUrl: true,
-            },
+  const [notifications, total, unreadCount] = await Promise.all([
+    prisma.notification.findMany({
+      where,
+      skip,
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        actor: {
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            avatarUrl: true,
           },
         },
-      }),
-      prisma.notification.count({ where }),
-      prisma.notification.count({
-        where: { recipientId: userId, isRead: false },
-      }),
-    ]);
-
-    return {
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-        unreadCount,
       },
-      data: notifications,
-    };
-  });
+    }),
+    prisma.notification.count({ where }),
+    prisma.notification.count({
+      where: { recipientId: userId, isRead: false },
+    }),
+  ]);
+
+  return {
+    meta: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+      unreadCount,
+    },
+    data: notifications,
+  };
 };
 
 const getUnreadCount = async (userId: string) => {
-  const cacheKey = `notifications:unread:${userId}`;
-  return cacheService.remember(cacheKey, 60, async () => {
-    const count = await prisma.notification.count({
-      where: { recipientId: userId, isRead: false },
-    });
-    return { unreadCount: count };
+  const count = await prisma.notification.count({
+    where: { recipientId: userId, isRead: false },
   });
+  return { unreadCount: count };
 };
 
 const markAsRead = async (id: string, userId: string) => {
