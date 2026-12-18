@@ -24,14 +24,14 @@ const generateUsernameSlug = (name: string): string => {
     .trim()
     .replace(/\s+/g, '_')
     .replace(/[^a-z0-9_-]/g, '')
-    .substring(0, 10);
+    .substring(0, 20);
 };
 
 const resolveUsername = async (base: string): Promise<string> => {
   const rawSlug = generateUsernameSlug(base) || 'user';
-  let slug = rawSlug.substring(0, 10);
+  let slug = rawSlug.substring(0, 20);
   if (slug.length < 3) {
-    slug = (slug + 'user').substring(0, 10);
+    slug = (slug + 'user').substring(0, 20);
   }
   let candidate = slug;
   let attempts = 0;
@@ -42,7 +42,7 @@ const resolveUsername = async (base: string): Promise<string> => {
     });
     if (!conflict) return candidate;
     const suffix = Math.floor(100 + Math.random() * 900).toString();
-    const prefix = slug.substring(0, 10 - suffix.length - 1);
+    const prefix = slug.substring(0, 20 - suffix.length - 1);
     candidate = `${prefix}_${suffix}`;
     attempts++;
   }
@@ -79,7 +79,7 @@ const register = async (dto: IRegisterInput): Promise<IAuthResponse> => {
   }
 
   const resolvedUsername = dto.username
-    ? dto.username.toLowerCase().trim().substring(0, 10)
+    ? dto.username.toLowerCase().trim().substring(0, 20)
     : await resolveUsername(dto.name);
 
   if (dto.username) {

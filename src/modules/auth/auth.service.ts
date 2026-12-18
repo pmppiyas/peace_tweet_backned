@@ -28,15 +28,15 @@ export class AuthService {
       .trim()
       .replace(/\s+/g, '_')
       .replace(/[^a-z0-9_-]/g, '')
-      .substring(0, 10);
+      .substring(0, 20);
   }
 
-  // Produce a unique username, appending a suffix when needed (strictly <= 10 chars)
+  // Produce a unique username, appending a suffix when needed (strictly <= 20 chars)
   private async resolveUsername(base: string): Promise<string> {
     const rawSlug = this.generateUsernameSlug(base) || 'user';
-    let slug = rawSlug.substring(0, 10);
+    let slug = rawSlug.substring(0, 20);
     if (slug.length < 3) {
-      slug = (slug + 'user').substring(0, 10);
+      slug = (slug + 'user').substring(0, 20);
     }
     let candidate = slug;
     let attempts = 0;
@@ -44,7 +44,7 @@ export class AuthService {
       const conflict = await this.prisma.user.findUnique({ where: { username: candidate } });
       if (!conflict) return candidate;
       const suffix = Math.floor(100 + Math.random() * 900).toString();
-      const prefix = slug.substring(0, 10 - suffix.length - 1);
+      const prefix = slug.substring(0, 20 - suffix.length - 1);
       candidate = `${prefix}_${suffix}`;
       attempts++;
     }
@@ -61,7 +61,7 @@ export class AuthService {
 
     // Use provided username or auto-generate from name
     const resolvedUsername = dto.username
-      ? dto.username.toLowerCase().trim().substring(0, 10)
+      ? dto.username.toLowerCase().trim().substring(0, 20)
       : await this.resolveUsername(dto.name);
 
     // If user explicitly supplied a username, check uniqueness

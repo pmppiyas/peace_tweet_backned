@@ -6,7 +6,7 @@ export const updateUserZodSchema = z.object({
   username: z
     .string()
     .min(3, 'Username must be at least 3 characters long')
-    .max(10, 'Username must not exceed 10 characters')
+    .max(20, 'Username must not exceed 20 characters')
     .regex(/^[a-zA-Z0-9_-]+$/, 'Username can only contain alphanumeric characters, underscores and hyphens')
     .optional(),
   email: z.string().email().optional(),
